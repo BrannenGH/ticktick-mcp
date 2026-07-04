@@ -1,0 +1,16 @@
+services:
+  ticktick-mcp:
+    build:
+      context: .
+    container_name: ticktick-mcp
+    restart: unless-stopped
+    ports:
+      - "${TICKTICK_MCP_BIND_ADDR:-0.0.0.0}:${TICKTICK_MCP_PORT:-5091}:8000"
+    environment:
+      MCP_HOST: 0.0.0.0
+      MCP_PORT: 8000
+      MCP_TRANSPORT: streamable-http
+      MCP_SCRIPT_TIMEOUT_SECONDS: 90
+    env_file:
+      - path: ./ticktick.env
+        required: false
