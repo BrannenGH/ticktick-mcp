@@ -254,6 +254,26 @@ def ticktick_create_task(
 
 
 @mcp.tool()
+def ticktick_bulk_create_tasks(
+    tasks: list[dict[str, Any]],
+    timeout_seconds: int | None = None,
+) -> Any:
+    """Bulk-create TickTick tasks in one call.
+
+    TickTick's API has no native batch-create endpoint, so this issues one
+    create request per task and reports per-task success/failure; a failure
+    on one task does not stop the others from being created.
+
+    Each dict in `tasks` accepts the same keys as ticktick_create_task's
+    arguments: project_id and title are required; content, description,
+    all_day, start_date, due_date, time_zone, reminders, tags, repeat,
+    priority, sort_order, and items are optional.
+    """
+    args = ["create-tasks", "--tasks", json.dumps(tasks)]
+    return run_helper(args, timeout_seconds)
+
+
+@mcp.tool()
 def ticktick_update_task(
     task_id: str,
     project_id: str,
@@ -282,6 +302,24 @@ def ticktick_update_task(
 
 
 @mcp.tool()
+def ticktick_bulk_update_tasks(
+    tasks: list[dict[str, Any]],
+    timeout_seconds: int | None = None,
+) -> Any:
+    """Bulk-update TickTick tasks in one call.
+
+    Issues one update request per task and reports per-task success/failure;
+    a failure on one task does not stop the others from being updated.
+
+    Each dict in `tasks` requires task_id and project_id, plus any fields to
+    change: title, content, description, all_day, start_date, due_date,
+    time_zone, reminders, tags, repeat, priority, sort_order, items.
+    """
+    args = ["update-tasks", "--tasks", json.dumps(tasks)]
+    return run_helper(args, timeout_seconds)
+
+
+@mcp.tool()
 def ticktick_complete_task(
     project_id: str,
     task_id: str,
@@ -299,6 +337,22 @@ def ticktick_delete_task(
 ) -> Any:
     """Delete a TickTick task."""
     return run_helper(["delete-task", project_id, task_id], timeout_seconds)
+
+
+@mcp.tool()
+def ticktick_bulk_delete_tasks(
+    tasks: list[dict[str, str]],
+    timeout_seconds: int | None = None,
+) -> Any:
+    """Bulk-delete TickTick tasks in one call.
+
+    Issues one delete request per task and reports per-task success/failure;
+    a failure on one task does not stop the others from being deleted.
+
+    Each dict in `tasks` requires project_id and task_id.
+    """
+    args = ["delete-tasks", "--tasks", json.dumps(tasks)]
+    return run_helper(args, timeout_seconds)
 
 
 @mcp.tool()

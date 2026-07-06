@@ -26,7 +26,7 @@ def load_env():
             os.environ.setdefault(key.strip(), value.strip())
 
 
-def open_json(request):
+def open_json(request, raise_on_error=True):
     try:
         with urllib.request.urlopen(request) as response:
             body = response.read().decode("utf-8")
@@ -37,13 +37,17 @@ def open_json(request):
             details = json.loads(body)
         except json.JSONDecodeError:
             details = body or error.reason
+        if not raise_on_error:
+            return {"ok": False, "status": error.code, "error": details}
         print(json.dumps({"status": error.code, "error": details}, indent=2), file=sys.stderr)
         raise SystemExit(1) from error
     except urllib.error.URLError as error:
+        if not raise_on_error:
+            return {"ok": False, "error": f"TickTick request failed: {error.reason}"}
         raise SystemExit(f"TickTick request failed: {error.reason}") from error
 
 
-def request_json(path, method="GET", payload=None):
+def request_json(path, method="GET", payload=None, raise_on_error=True):
     load_env()
     token = os.environ.get("TICKTICK_ACCESS_TOKEN")
     if not token:
@@ -57,7 +61,7 @@ def request_json(path, method="GET", payload=None):
     request = urllib.request.Request(
         f"{base_url}{path}", data=data, method=method, headers=headers
     )
-    return open_json(request)
+    return open_json(request, raise_on_error=raise_on_error)
 
 
 def required_env(name):
@@ -221,6 +225,71 @@ def task_payload(args, creating=False):
     return payload
 
 
+def build_task_payload(data, creating=True):
+    """Build a create/update-task payload from a plain dict (used for bulk operations)."""
+    fields = {
+        "project_id": "projectId",
+        "title": "title",
+        "content": "content",
+        "description": "desc",
+        "all_day": "isAllDay",
+        "start_date": "startDate",
+        "due_date": "dueDate",
+        "time_zone": "timeZone",
+        "repeat": "repeatFlag",
+        "priority": "priority",
+        "sort_order": "sortOrder",
+        "items": "items",
+        "reminders": "reminders",
+        "tags": "tags",
+    }
+    payload = {
+        target: data[source]
+        for source, target in fields.items()
+        if data.get(source) is not None
+    }
+    if creating:
+        missing = [key for key in ("title", "projectId") if key not in payload]
+        if missing:
+            raise ValueError(f"Missing required fields: {', '.join(missing)}")
+        return payload
+
+    task_id = data.get("task_id")
+    if not task_id:
+        raise ValueError("Missing required field: task_id")
+    payload["id"] = task_id
+    if "projectId" not in payload:
+        raise ValueError("Missing required field: project_id")
+    if len(payload) == 2:
+        raise ValueError("No update fields provided.")
+    return payload
+
+
+def run_bulk(items, count_label, handler):
+    """Run handler(item) over a JSON array of dicts, isolating per-item failures."""
+    if not isinstance(items, list) or not items:
+        raise SystemExit("--tasks must be a non-empty JSON array of objects.")
+    results = []
+    for index, item in enumerate(items):
+        if not isinstance(item, dict):
+            results.append({"index": index, "ok": False, "error": "Each item must be a JSON object."})
+            continue
+        try:
+            response = handler(item)
+        except ValueError as error:
+            results.append({"index": index, "ok": False, "error": str(error)})
+            continue
+        if isinstance(response, dict) and response.get("ok") is False:
+            results.append({"index": index, "ok": False, "error": response.get("error"), "status": response.get("status")})
+        else:
+            results.append({"index": index, "ok": True, "task": response})
+    return {
+        count_label: sum(1 for r in results if r["ok"]),
+        "failed": sum(1 for r in results if not r["ok"]),
+        "results": results,
+    }
+
+
 def add_project_fields(parser, required=False):
     parser.add_argument("--name", required=required)
     parser.add_argument("--color")
@@ -303,13 +372,32 @@ def main():
     task.add_argument("task_id")
     create_task = sub.add_parser("create-task", help="Create a task.")
     add_task_fields(create_task, required=True)
+    create_tasks = sub.add_parser("create-tasks", help="Bulk-create tasks.")
+    create_tasks.add_argument(
+        "--tasks", required=True, type=json_value,
+        help="JSON array of task objects (same fields as create-task: project_id, "
+        "title, content, description, all_day, start_date, due_date, time_zone, "
+        "reminders, tags, repeat, priority, sort_order, items).",
+    )
     update_task = sub.add_parser("update-task", help="Update a task.")
     update_task.add_argument("task_id")
     add_task_fields(update_task)
+    update_tasks = sub.add_parser("update-tasks", help="Bulk-update tasks.")
+    update_tasks.add_argument(
+        "--tasks", required=True, type=json_value,
+        help="JSON array of task objects. Each requires task_id and project_id, plus "
+        "any fields to change: title, content, description, all_day, start_date, "
+        "due_date, time_zone, reminders, tags, repeat, priority, sort_order, items.",
+    )
     for command, help_text in (("complete-task", "Complete a task."), ("delete-task", "Delete a task.")):
         command_parser = sub.add_parser(command, help=help_text)
         command_parser.add_argument("project_id")
         command_parser.add_argument("task_id")
+    delete_tasks = sub.add_parser("delete-tasks", help="Bulk-delete tasks.")
+    delete_tasks.add_argument(
+        "--tasks", required=True, type=json_value,
+        help="JSON array of objects, each with project_id and task_id.",
+    )
     move = sub.add_parser("move-task", help="Move a task between projects.")
     move.add_argument("task_id")
     move.add_argument("--from-project-id", required=True)
@@ -348,12 +436,32 @@ def main():
         result = request_json(f"/project/{args.project_id}/task/{args.task_id}")
     elif args.cmd == "create-task":
         result = request_json("/task", "POST", task_payload(args, True))
+    elif args.cmd == "create-tasks":
+        result = run_bulk(
+            args.tasks, "created",
+            lambda item: request_json(
+                "/task", "POST", build_task_payload(item, creating=True), raise_on_error=False
+            ),
+        )
     elif args.cmd == "update-task":
         result = request_json(f"/task/{args.task_id}", "POST", task_payload(args))
+    elif args.cmd == "update-tasks":
+        def update_one(item):
+            payload = build_task_payload(item, creating=False)
+            return request_json(f"/task/{payload['id']}", "POST", payload, raise_on_error=False)
+        result = run_bulk(args.tasks, "updated", update_one)
     elif args.cmd == "complete-task":
         result = request_json(f"/project/{args.project_id}/task/{args.task_id}/complete", "POST")
     elif args.cmd == "delete-task":
         result = request_json(f"/project/{args.project_id}/task/{args.task_id}", "DELETE")
+    elif args.cmd == "delete-tasks":
+        def delete_one(item):
+            project_id = item.get("project_id")
+            task_id = item.get("task_id")
+            if not project_id or not task_id:
+                raise ValueError("Missing required fields: project_id, task_id")
+            return request_json(f"/project/{project_id}/task/{task_id}", "DELETE", raise_on_error=False)
+        result = run_bulk(args.tasks, "deleted", delete_one)
     elif args.cmd == "move-task":
         result = request_json(
             "/task/move",
