@@ -330,6 +330,22 @@ def ticktick_complete_task(
 
 
 @mcp.tool()
+def ticktick_bulk_complete_tasks(
+    tasks: list[dict[str, str]],
+    timeout_seconds: int | None = None,
+) -> Any:
+    """Bulk-complete TickTick tasks in one call.
+
+    Issues one complete request per task and reports per-task success/failure;
+    a failure on one task does not stop the others from being completed.
+
+    Each dict in `tasks` requires project_id and task_id.
+    """
+    args = ["complete-tasks", "--tasks", json.dumps(tasks)]
+    return run_helper(args, timeout_seconds)
+
+
+@mcp.tool()
 def ticktick_delete_task(
     project_id: str,
     task_id: str,
@@ -367,6 +383,23 @@ def ticktick_move_task(
         ["move-task", task_id, "--from-project-id", from_project_id, "--to-project-id", to_project_id],
         timeout_seconds,
     )
+
+
+@mcp.tool()
+def ticktick_bulk_move_tasks(
+    tasks: list[dict[str, str]],
+    timeout_seconds: int | None = None,
+) -> Any:
+    """Bulk-move TickTick tasks between projects in one call.
+
+    Unlike the other bulk task tools, TickTick's /task/move endpoint natively
+    accepts a batch, so this sends every move in a single API request instead
+    of one request per task.
+
+    Each dict in `tasks` requires task_id, from_project_id, and to_project_id.
+    """
+    args = ["move-tasks", "--tasks", json.dumps(tasks)]
+    return run_helper(args, timeout_seconds)
 
 
 @mcp.tool()

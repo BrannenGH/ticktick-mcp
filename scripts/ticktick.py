@@ -290,6 +290,29 @@ def run_bulk(items, count_label, handler):
     }
 
 
+def move_tasks_payload(items):
+    if not isinstance(items, list) or not items:
+        raise SystemExit("--tasks must be a non-empty JSON array of objects.")
+    payload = []
+    for index, item in enumerate(items):
+        if not isinstance(item, dict):
+            raise SystemExit(f"Item {index}: each item must be a JSON object.")
+        task_id = item.get("task_id")
+        from_project_id = item.get("from_project_id")
+        to_project_id = item.get("to_project_id")
+        missing = [
+            name for name, value in (
+                ("task_id", task_id),
+                ("from_project_id", from_project_id),
+                ("to_project_id", to_project_id),
+            ) if not value
+        ]
+        if missing:
+            raise SystemExit(f"Item {index}: missing required fields: {', '.join(missing)}")
+        payload.append({"taskId": task_id, "fromProjectId": from_project_id, "toProjectId": to_project_id})
+    return payload
+
+
 def add_project_fields(parser, required=False):
     parser.add_argument("--name", required=required)
     parser.add_argument("--color")
@@ -402,6 +425,16 @@ def main():
     move.add_argument("task_id")
     move.add_argument("--from-project-id", required=True)
     move.add_argument("--to-project-id", required=True)
+    move_tasks = sub.add_parser("move-tasks", help="Bulk-move tasks between projects.")
+    move_tasks.add_argument(
+        "--tasks", required=True, type=json_value,
+        help="JSON array of objects, each with task_id, from_project_id, and to_project_id.",
+    )
+    complete_tasks = sub.add_parser("complete-tasks", help="Bulk-complete tasks.")
+    complete_tasks.add_argument(
+        "--tasks", required=True, type=json_value,
+        help="JSON array of objects, each with project_id and task_id.",
+    )
 
     tasks = sub.add_parser("tasks", help="Filter tasks.")
     tasks.add_argument("--project-id", action="append")
@@ -452,6 +485,14 @@ def main():
         result = run_bulk(args.tasks, "updated", update_one)
     elif args.cmd == "complete-task":
         result = request_json(f"/project/{args.project_id}/task/{args.task_id}/complete", "POST")
+    elif args.cmd == "complete-tasks":
+        def complete_one(item):
+            project_id = item.get("project_id")
+            task_id = item.get("task_id")
+            if not project_id or not task_id:
+                raise ValueError("Missing required fields: project_id, task_id")
+            return request_json(f"/project/{project_id}/task/{task_id}/complete", "POST", raise_on_error=False)
+        result = run_bulk(args.tasks, "completed", complete_one)
     elif args.cmd == "delete-task":
         result = request_json(f"/project/{args.project_id}/task/{args.task_id}", "DELETE")
     elif args.cmd == "delete-tasks":
@@ -468,6 +509,8 @@ def main():
             "POST",
             [{"taskId": args.task_id, "fromProjectId": args.from_project_id, "toProjectId": args.to_project_id}],
         )
+    elif args.cmd == "move-tasks":
+        result = request_json("/task/move", "POST", move_tasks_payload(args.tasks))
     elif args.cmd == "tasks":
         result = request_json("/task/filter", "POST", filter_payload(args))
     elif args.cmd == "completed-tasks":
