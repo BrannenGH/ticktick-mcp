@@ -6,18 +6,14 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 
 
 BASE_DIR = Path(__file__).resolve().parent
 SCRIPT = BASE_DIR / "scripts" / "ticktick.py"
 DEFAULT_TIMEOUT_SECONDS = int(os.environ.get("MCP_SCRIPT_TIMEOUT_SECONDS", "90"))
 
-mcp = FastMCP(
-    "ticktick",
-    host=os.environ.get("MCP_HOST", "0.0.0.0"),
-    port=int(os.environ.get("MCP_PORT", "8000")),
-)
+mcp = MCPServer("ticktick")
 
 
 def run_helper(args: list[str], timeout_seconds: int | None = None) -> Any:
@@ -439,4 +435,12 @@ def ticktick_list_completed_tasks(
 
 
 if __name__ == "__main__":
-    mcp.run(transport=os.environ.get("MCP_TRANSPORT", "streamable-http"))
+    transport = os.environ.get("MCP_TRANSPORT", "streamable-http")
+    if transport == "stdio":
+        mcp.run(transport="stdio")
+    else:
+        mcp.run(
+            transport=transport,
+            host=os.environ.get("MCP_HOST", "0.0.0.0"),
+            port=int(os.environ.get("MCP_PORT", "8000")),
+        )
